@@ -1,6 +1,6 @@
 {
   "name": "claude-mods",
-  "description": "Mods for Claude Code: a usage band, a tamagotchi-style aquarium, a narrator pane, a platformer that plays while Claude works, a read-only PTT pane, and a pane that merges finished branches step by step.",
+  "description": "Mods for Claude Code: a usage band, a tamagotchi-style aquarium, a narrator pane, a platformer that plays while Claude works, a read-only PTT pane, a pane that merges finished branches step by step, and a dialog that refines a prompt before it is sent.",
   "owner": {
     "name": "Sheldon Chang"
   },
@@ -34,6 +34,11 @@
       "name": "merge-desk",
       "source": "./mods/merge-desk",
       "description": "A pane that merges finished branches into main and pushes them, step by step, and tells the next conversation what was integrated"
+    },
+    {
+      "name": "prompt-refiner",
+      "source": "./mods/prompt-refiner",
+      "description": "Before a prompt reaches Claude, a model you pick rewrites it into two clearer versions and puts the one you choose in the prompt box"
     }
   ]
 }

@@ -9,6 +9,7 @@ Mods for Claude Code (CLI and the Desktop app's Code tab), each in its own folde
 | [token-tank](mods/token-tank) | A pixel-art aquarium above the prompt: Claude's turns feed the fish, the fish spit coins onto the sand and you pick them up; a shop, feeding and levels live in a pane (`/fish`). |
 | [ptt](mods/ptt) | A read-only PTT (批踢踢) pane (`/ptt`): the boards you pick and their new posts, a board's posts with a push-count filter, articles with their pushes, and the hot boards. No account; it reads www.ptt.cc's public pages, one at a time. |
 | [merge-desk](mods/merge-desk) | A pane (`/merge`) that merges the branches an AI session left behind into main, one step at a time (preview, merge, push, clean up), without spending tokens; the next conversation is told what was integrated, so the model does not rescan git. |
+| [prompt-refiner](mods/prompt-refiner) | Before a prompt you typed reaches Claude, a model you pick (Opus by default) rewrites it into two versions that say the same thing, and a dialog puts the one you choose in the prompt box for you to check and send. Off until `/refine on`: each refined prompt is one extra model call on your own quota. |
 | [plain-narrator](mods/plain-narrator) | A pane where Haiku explains, in plain language, what Claude is doing, with a side chat you can ask using the model you pick (Haiku, Sonnet, Opus, Fable, or the main conversation itself). Off until `/narrator` turns it on: it sends Claude's visible text and tool arguments to Haiku on your own quota. |
 
 pillbar, clawd-run and token-tank share the band above the prompt and stack instead of replacing each other.
@@ -23,7 +24,7 @@ From a terminal session of Claude Code, one line per mod (`y` to add the marketp
 /plugin install token-tank --marketplace SheldonChangL/claude-mods
 ```
 
-From a shell: `claude plugin install token-tank --marketplace SheldonChangL/claude-mods`. The same works for `pillbar`, `clawd-run`, `plain-narrator`, `ptt` and `merge-desk`.
+From a shell: `claude plugin install token-tank --marketplace SheldonChangL/claude-mods`. The same works for `pillbar`, `clawd-run`, `plain-narrator`, `ptt`, `merge-desk` and `prompt-refiner`.
 
 In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `SheldonChangL/claude-mods`, then **Add plugin**.
 

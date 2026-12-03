@@ -1,0 +1,10 @@
+{
+  "name": "prompt-refiner",
+  "version": "0.1.0",
+  "description": "Before a prompt reaches Claude, a model you pick rewrites it into two clearer versions and you choose which one to send",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Sheldon Chang"
+  },
+  "license": "MIT"
+}
