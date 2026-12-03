@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { capsuleLayout, capsuleSvg, capsuleWidth, textPx } from '../hooks/capsule'
+import { capsuleLayout, capsuleSvg, capsuleWidth, refineCapsule, textPx } from '../hooks/capsule'
 import {
   cells,
   countdown,
@@ -151,6 +151,19 @@ describe('capsules', () => {
     expect(shot.system.map(c => c.key)).toEqual(['cpu', 'mem', 'disk'])
     expect(capsuleLayout(ms, 70).density).toBe('tiny')
     expect(capsuleLayout(ms, 40)).toMatchObject({ density: 'tiny', isOverflowing: true })
+  })
+
+  test('the Refine capsule counts in the row width, so the row picks a density that holds it', () => {
+    const ms = meters(INPUTS)
+    const refine = refineCapsule(false)
+    expect(refine.width).toBe(Math.ceil(10 + 16 + 6 + textPx('Refine', 12) + 10))
+    expect(refine.svg).toContain('>Refine</text>')
+    expect(refineCapsule(true).svg).toContain('opacity=".6"')
+    for (const columns of [200, 120, 95, 80]) {
+      const band = capsuleLayout(ms, columns, refine.width)
+      expect(band.width - capsuleLayout(ms, columns).width).toBeLessThanOrEqual(refine.width + 8)
+      if (!band.isOverflowing) expect(band.width).toBeLessThanOrEqual(columns * 8)
+    }
   })
 })
 
@@ -319,3 +332,182 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+// ---- Refine ------------------------------------------------------------------
+
+const REFINE_PANE = {
+  component: 'Pane',
+  requestId: 'pillbar-refine',
+  props: { title: '改寫草稿', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+} as const
+
+const DRAFT = '幫我把 README 的安裝步驟改短一點，其他段落不要動'
+const VERSION_A = '把 README 的安裝步驟改短，其他段落不動。'
+const VERSION_B = '幫我把 README 的安裝步驟改短一點。\n- 其他段落不要動'
+const REPLY = JSON.stringify({ options: [{ label: '精簡版', text: VERSION_A }, { label: '條列版', text: VERSION_B }] })
+const USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+
+/** The engine around a press of Refine: the draft, the model's reply, and the dialog's answer. */
+function refineEngine(
+  on: any,
+  pick: unknown,
+  { draft = DRAFT, reply = REPLY, whileOpen = async () => {} }: { draft?: string; reply?: string; whileOpen?: () => Promise<void> } = {},
+) {
+  const calls = { models: [] as string[], filled: [] as string[], submitted: [] as string[], logs: [] as string[], toasts: [] as string[] }
+  let answered: () => void = () => {}
+  const modelDone = new Promise<void>(r => (answered = r))
+  on('ui.close', async () => ({ value: undefined }))
+  on('ui.log', async (_$: unknown, e: any) => {
+    calls.logs.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.toast', async (_$: unknown, e: any) => {
+    calls.toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
+  on('session.messages', async () => ({ value: [] }))
+  on('prompt.read', async () => ({ value: { text: draft, cursor: draft.length } }))
+  on('model.complete', async (_$: unknown, e: any) => {
+    calls.models.push(e.model)
+    answered()
+    return { value: { isAnswered: true, text: reply, usage: USAGE } }
+  })
+  on('ui.open', async () => {
+    await modelDone
+    for (let i = 0; i < 300; i++) await Promise.resolve()
+    await whileOpen()
+    return { value: { isPlaced: true, origin: { kind: 'plugin' }, value: pick } }
+  })
+  on('prompt.fill', async (_$: unknown, e: any) => {
+    calls.filled.push(e.text)
+    return { isFilled: true }
+  })
+  on('prompt.submit', async (_$: unknown, e: any) => {
+    calls.submitted.push(e.text)
+    return { text: e.text }
+  })
+  return calls
+}
+
+const settle = async () => {
+  for (let i = 0; i < 600; i++) await Promise.resolve()
+}
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never
+const runRefine = ($: any, args: string) => $.command.run({ command: 'refine', args })
+
+async function pressRefine($: any, surface: string) {
+  const ui = await $.ui.mount({ plugin: 'pillbar', surface, ...BAND(200) })
+  await ui.press({ key: 'pillbar-refine' })
+  await settle()
+  await ui.unmount()
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: Refine is in pillbar's row; /refine off takes it out, and the store remembers`, async ($, on) => {
+    refineEngine(on, undefined)
+    const store = await start($, on, surface)
+    let ui = await $.ui.mount({ plugin: 'pillbar', surface, ...BAND(200) })
+    const button = await ui.find({ type: 'Button', key: 'pillbar-refine' })
+    expect(button).toBeDefined()
+    // Inside the meters' own row, not a band of its own.
+    expect(JSON.stringify(await ui.find({ key: 'pillbar' }))).toContain('pillbar-refine')
+    if (surface === 'desktop') expect(button?.text).toBe('Refine 草稿')
+    await ui.unmount()
+
+    expect((await runRefine($, 'off')).text).toContain('收起')
+    expect(store.get('refineOn')).toBe(false)
+    ui = await $.ui.mount({ plugin: 'pillbar', surface, ...BAND(200) })
+    expect(await ui.find({ key: 'pillbar-refine' })).toBeUndefined()
+    expect(await ui.find({ key: 'pillbar-disk' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test(`${surface}: Refine puts the picked version in the box and sends nothing`, async ($, on) => {
+    const calls = refineEngine(on, { index: 1 })
+    await start($, on, surface)
+    await runRefine($, 'model sonnet')
+    await pressRefine($, surface)
+
+    expect(calls.models).toEqual(['sonnet'])
+    expect(calls.filled).toEqual([VERSION_B])
+    expect(calls.submitted.length).toBe(0)
+    expect(calls.toasts.some(t => t.includes('B・條列版'))).toBe(true)
+
+    // The person sends it: it goes as it is, with a line saying it was B.
+    await $.prompt.submit(typed(VERSION_B))
+    expect(calls.submitted).toEqual([VERSION_B])
+    expect(calls.logs).toContain('送出 B・條列版（Sonnet 改寫）')
+  })
+}
+
+test('Enter is never held back or rewritten', async ($, on) => {
+  const calls = refineEngine(on, { index: 1 })
+  await start($, on, 'desktop')
+  await $.prompt.submit(typed(DRAFT))
+
+  expect(calls.models.length).toBe(0)
+  expect(calls.submitted).toEqual([DRAFT])
+})
+
+test('an edited version is noted as changed; an unrelated send after it is not noted', async ($, on) => {
+  const calls = refineEngine(on, { index: 0 })
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  await $.prompt.submit(typed(`${VERSION_A}順便更新目錄`))
+  await $.prompt.submit(typed('請把 pillbar 的磁碟膠囊改成顯示剩餘空間'))
+
+  expect(calls.logs).toEqual(['送出 A・精簡版（Opus 改寫）（你改過）'])
+  expect(calls.submitted.length).toBe(2)
+})
+
+test('Escape leaves the draft as it was', async ($, on) => {
+  const calls = refineEngine(on, undefined)
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  expect(calls.models.length).toBe(1)
+  expect(calls.filled.length).toBe(0)
+  expect(calls.submitted.length).toBe(0)
+})
+
+test('an empty box asks for a draft first', async ($, on) => {
+  const calls = refineEngine(on, { index: 0 }, { draft: '   ' })
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  expect(calls.models.length).toBe(0)
+  expect(calls.toasts[0]).toContain('輸入框是空的')
+})
+
+test('when both versions are the draft itself, the dialog closes and the draft stays', async ($, on) => {
+  const text = '請把 pillbar 的磁碟膠囊改成顯示剩餘空間'
+  const same = JSON.stringify({ options: [{ label: '精簡版', text }, { label: '原樣版', text: `${text}。` }] })
+  const calls = refineEngine(on, { index: 0 }, { draft: text, reply: same })
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  expect(calls.filled.length).toBe(0)
+  expect(calls.toasts).toContain('原文已經很清楚，不用改。')
+})
+
+test('the Refine dialog shows both versions on every surface', async ($, on) => {
+  const seen: string[] = []
+  let looked: () => void = () => {}
+  const allLooked = new Promise<void>(r => (looked = r))
+  refineEngine(on, undefined, {
+    whileOpen: async () => {
+      for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+        const ui = await $.ui.mount({ plugin: 'pillbar', surface, ...REFINE_PANE })
+        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /- 其他段落不要動/ }))?.text ?? ''}`)
+        seen.push(`${surface}:${(await ui.find({ type: 'Button', text: /用 B/ }))?.text ?? ''}`)
+        await ui.unmount()
+      }
+      looked()
+    },
+  })
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  await allLooked
+  await settle()
+
+  expect(seen).toContain(`desktop:${VERSION_B}`)
+  expect(seen).toContain('terminal:2 用 B（放進輸入框）')
+  expect(seen).toContain('mobile:2 用 B（放進輸入框）')
+})

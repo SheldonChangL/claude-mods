@@ -34,6 +34,18 @@ export type DiskScan = {
   error: string
 }
 
+/** One rewritten version of the draft (hooks/refine.tsx). */
+export type Choice = { label: string; text: string }
+
+/** The Refine dialog: the draft, and the two versions once the model answers. */
+export type RefineView = {
+  phase: 'loading' | 'ready' | 'error'
+  model: string
+  original: string
+  options: Choice[]
+  error: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     pillbar: {
@@ -43,6 +55,11 @@ declare module 'claude-code' {
       context: Context | null
       isHidden: boolean
       diskScan: DiskScan
+      refineView: Shaped<RefineView>
+      /** Whether the Refine capsule shows in the row (`/refine on|off`). */
+      refineOn: boolean
+      /** True from a press of Refine until its dialog closes. */
+      refineBusy: boolean
     }
   }
 }

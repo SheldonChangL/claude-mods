@@ -4,15 +4,17 @@
 // quota bars with a countdown to the reset; on the terminal thin `━━──` lines.
 // The disk capsule opens the disk scan's pane (disk-scan.tsx): on Desktop a
 // button shows over it on hover (an Svg cannot be pressed), on the terminal
-// the meter itself is the button.
+// the meter itself is the button. Refine (refine.tsx) closes the row: an
+// orange capsule that rewrites the draft in the prompt box.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement } from 'claude-code'
 
 import type { Context, ProbeStatus, SysSample, Window } from '../types'
-import { GAP_CAPSULE, GAP_GROUP, capsuleLayout } from './capsule'
+import { GAP_CAPSULE, GAP_GROUP, capsuleLayout, refineCapsule } from './capsule'
 import type { Capsule } from './capsule'
 import { openDiskScan, registerDiskScan, settleDiskScan } from './disk-scan'
+import { refineDraft, refineState, registerRefine, startRefine } from './refine'
 import { TERMINAL_FILL, lineSplitter, mergeWindows, meters, parseQuotaLine, parseSample, parseWindows, terminalLayout } from './model'
 
 const sys = atom({ plugin: 'pillbar', key: 'sys' } as const, null as SysSample | null)
@@ -149,11 +151,13 @@ async function pollStoredWindows($: EngineInterface) {
 
 export const register: Register = on => {
   registerDiskScan(on)
+  registerRefine(on)
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({ name: 'pillbar', description: 'Show or hide the quota and system meters above the prompt' })
     await settleDiskScan($)
+    await startRefine($)
     try {
       const usage = await $.session.usage()
       await rememberWindows($, toWindows(usage.rateLimits))
@@ -186,6 +190,8 @@ export const register: Register = on => {
       now: await $.clock.now(),
     })
     const { Box, Text, Button } = $.ui.resolve(e)
+    const refine = await refineState($)
+    const pressRefine = () => void refineDraft($)
     // Another plugin's band (clawd-run's game) may sit beneath: draw it above
     // the meters rather than in its place, so the meters stay by the prompt.
     const below = await next(e)
@@ -198,7 +204,8 @@ export const register: Register = on => {
 
     if (e.surface === 'desktop') {
       const { Svg } = $.ui.resolve(e)
-      const band = capsuleLayout(ms, e.props.bodyColumns)
+      const tail = refine.isOn ? refineCapsule(refine.isBusy) : undefined
+      const band = capsuleLayout(ms, e.props.bodyColumns, tail?.width ?? 0)
       // Capsules never shrink (a squeezed one drew over its neighbour); a row
       // still too wide wraps whole capsules instead.
       const capsule = (c: Capsule) => (
@@ -211,15 +218,25 @@ export const register: Register = on => {
           ) : null}
         </Box>
       )
-      const group = (cs: Capsule[]) => (
+      // Refine sits in the system group, so it wraps with the meters as one row.
+      const refineBox = tail ? (
+        <Box key="pillbar-refine-capsule" flexShrink={0}>
+          <Svg source={tail.svg} alt={tail.alt} width={tail.width} height={32} />
+          <Box position="absolute" top={0} left={0} display="none" hover={{ display: 'flex' }}>
+            <Button key="pillbar-refine" label={refine.isBusy ? '改寫中…' : 'Refine 草稿'} onPress={pressRefine} />
+          </Box>
+        </Box>
+      ) : null
+      const group = (cs: Capsule[], end?: RenderElement | null) => (
         <Box flexDirection="row" alignItems="center" flexWrap="wrap" gap={GAP_CAPSULE} flexShrink={0}>
           {cs.map(capsule)}
+          {end}
         </Box>
       )
       return stack(
         <Box key="pillbar" flexDirection="row" alignItems="center" flexWrap="wrap" columnGap={GAP_GROUP} rowGap={1}>
           {group(band.quota)}
-          {group(band.system)}
+          {group(band.system, refineBox)}
         </Box>,
       )
     }
@@ -249,8 +266,18 @@ export const register: Register = on => {
         ),
       ]
     })
+    // Refine goes first on the terminal: the row clips at its right edge.
+    const lead = refine.isOn
+      ? [
+          <Button key="pillbar-refine" plain dimColor={refine.isBusy} onPress={pressRefine}>
+            <Text color="warning">{refine.isBusy ? '✦ Refine…' : '✦ Refine'}</Text>
+          </Button>,
+          <Text color="inactive">{' ║ '}</Text>,
+        ]
+      : []
     return stack(
       <Box key="pillbar" flexDirection="row" flexWrap="nowrap" overflow="hidden">
+        {lead}
         {parts}
       </Box>,
     )

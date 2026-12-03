@@ -192,8 +192,12 @@ export type CapsuleBand = {
   isOverflowing: boolean
 }
 
-/** One density for the whole row: the roomiest whose width fits `columns` cells. */
-export function capsuleLayout(ms: Meter[], columns: number): CapsuleBand {
+/**
+ * One density for the whole row: the roomiest whose width fits `columns` cells.
+ * `tail` is the width of capsules drawn after the system group's (Refine), which
+ * keep their size at every density.
+ */
+export function capsuleLayout(ms: Meter[], columns: number, tail = 0): CapsuleBand {
   const room = columns * CELL_PX
   let band: CapsuleBand | undefined
   for (const density of DENSITIES) {
@@ -201,9 +205,34 @@ export function capsuleLayout(ms: Meter[], columns: number): CapsuleBand {
     const quota = all.filter((_, i) => ms[i]!.group === 'quota')
     const system = all.filter((_, i) => ms[i]!.group === 'system')
     const gaps = (Math.max(0, quota.length - 1) + Math.max(0, system.length - 1)) * GAP_CAPSULE * CELL_PX + GAP_GROUP * CELL_PX
-    const width = all.reduce((n, c) => n + c.width, 0) + gaps
+    const width = all.reduce((n, c) => n + c.width, 0) + gaps + (tail > 0 ? tail + GAP_CAPSULE * CELL_PX : 0)
     band = { density, quota, system, width, isOverflowing: width > room }
     if (!band.isOverflowing) return band
   }
   return band!
+}
+
+// ---- The Refine capsule -----------------------------------------------------
+
+/** lucide "sparkles", 24×24 strokes. */
+const SPARKLES =
+  '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4M22 5h-4"/>'
+
+/** Refine (refine.tsx) as a capsule of the row: orange shell, sparkles, its label; dimmed while it works. */
+export function refineCapsule(isBusy: boolean): { svg: string; width: number; alt: string } {
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const label = isBusy ? 'Refine...' : 'Refine'
+  const textWidth = textPx(label, 12)
+  const width = Math.ceil(10 + ICON + 6 + textWidth + 10)
+  const inset = STROKE / 2
+  const root = `pillbar-refine-${isBusy ? 'busy' : 'idle'}`
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" class="${root}" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}"${isBusy ? ' opacity=".6"' : ''}>` +
+    `<style>.${root} text{font-family:${FONT}}@media (prefers-color-scheme:light){` +
+    `.${root} .shell{fill:#F97316;fill-opacity:.07;stroke:#EA580C;stroke-opacity:.45}.${root} .icon{color:#C2410C}.${root} .label{fill:#7C2D12}}</style>` +
+    `<rect class="shell" x="${inset}" y="${inset}" width="${r2(width - STROKE)}" height="${H - STROKE}" rx="${r2((H - STROKE) / 2)}" fill="#F97316" fill-opacity=".10" stroke="#F97316" stroke-opacity=".55" stroke-width="${STROKE}"/>` +
+    `<g class="icon" color="#FB923C" transform="translate(10 8) scale(.67)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SPARKLES}</g>` +
+    `<text class="label" x="32" y="20" fill="#FED7AA" font-size="12" font-weight="600" textLength="${textWidth}" lengthAdjust="spacingAndGlyphs">${label}</text>` +
+    `</svg>`
+  return { svg, width, alt: isBusy ? 'Refine：改寫中' : 'Refine：改寫輸入框裡的草稿' }
 }
