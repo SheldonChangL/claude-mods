@@ -18,8 +18,8 @@ const modelName = (v: string) => MODELS.find(m => m.value === v)?.name ?? v
 
 const STORE_ON = 'isOn'
 const STORE_MODEL = 'model'
-/** Prompts shorter than this ("ok", "繼續") go straight through. */
-const MIN_CHARS = 8
+/** Prompts shorter than this ("繼續", "push main", "跑一下測試") go straight through, no model call. */
+const MIN_CHARS = 20
 /** Earlier turns handed to the refiner so "this" and "the one above" make sense. */
 const CONTEXT_MESSAGES = 6
 const CONTEXT_CLIP = 800
@@ -123,7 +123,17 @@ async function recentContext($: EngineInterface): Promise<string> {
   }
 }
 
-async function refine($: EngineInterface, text: string, signal: AbortSignal) {
+/** Spaces and a closing full stop do not count as a change. */
+const same = (a: string, b: string) => {
+  const plain = (s: string) => s.replace(/\s+/g, '').replace(/[。.！!？?]+$/, '')
+  return plain(a) === plain(b)
+}
+
+/**
+ * Asks the model for the two versions and draws them. `onUnchanged` runs instead when
+ * both say exactly what was typed: there is nothing to choose, so the dialog goes away.
+ */
+async function refine($: EngineInterface, text: string, signal: AbortSignal, onUnchanged: () => void) {
   const context = await recentContext($)
   const prompt = [
     context === '' ? '' : `<recent_conversation>\n${context}\n</recent_conversation>`,
@@ -149,6 +159,7 @@ async function refine($: EngineInterface, text: string, signal: AbortSignal) {
     if (signal.aborted) return
     next = { phase: 'error', error: `呼叫失敗：${String(err)}` }
   }
+  if (next.options && next.options.every(o => same(o.text, text))) return onUnchanged()
   if (next.options) options = next.options
   await update($, view, v => ({ ...v, ...next }))
 }
@@ -246,8 +257,10 @@ export const register: Register = on => {
     const stop = new AbortController()
     try {
       await update($, view, () => ({ ...EMPTY, model, original }))
-      void refine($, original, stop.signal)
-      const closed = await $.ui.open({
+      let markUnchanged = () => {}
+      const unchanged = new Promise<'unchanged'>(resolve => (markUnchanged = () => resolve('unchanged')))
+      void refine($, original, stop.signal, () => markUnchanged())
+      const opened = $.ui.open({
         id: PANE,
         title: TITLE,
         focus: true,
@@ -255,7 +268,14 @@ export const register: Register = on => {
         holdToasts: true,
         wait: true,
       })
+      const closed = await Promise.race([opened, unchanged])
       stop.abort()
+      // Both versions are what was typed: already clear, so it goes as it is, no pick needed.
+      if (closed === 'unchanged') {
+        void $.ui.close({ id: PANE }).catch(() => {})
+        $.ui.log('prompt-refiner：原文已經很清楚，直接送出（未整理）')
+        return next(e)
+      }
       // No surface could show the dialog: send what was typed rather than lose it.
       if (!closed.isPlaced) return next(e)
 
