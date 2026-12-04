@@ -82,6 +82,8 @@ const SYSTEM = [
   '- 廣度：哪個別的領域的做法用得上。寫成要做的事，不寫成扮演角色。',
   'B 保留原文的每一個要求。加入的內容只能是請 agent 去查、去做或去驗證的要求，不可寫成既定事實，不可假設有原文沒提的資料、工具或檔案（不確定就寫「先確認有沒有…」）。不可加入 push、merge、刪除、發布、付款等需要使用者授權的動作。最多加三項，每一項在 added 裡各用一句話寫出。',
   '',
+  '排版要好讀：只有一個要求就寫一句。兩個以上的要求，每個要求各占一行，以「- 」開頭，不寫成一長段。B 先寫原文的要求，空一行，再寫「另外：」，之後每個加入的項目各占一行，以「- 」開頭，文字與 added 裡的那一句完全相同。',
+  '',
   '只輸出以下 JSON，label 各 4～12 字：',
   '{"a":{"label":"…","text":"…"},"b":{"label":"…","axis":"高度|深度|廣度","text":"…","added":["…"]}}',
 ].join('\n')
@@ -237,6 +239,20 @@ async function refine($: EngineInterface, text: string, signal: AbortSignal, onU
   await update($, view, v => ({ ...v, ...next }))
 }
 
+const bare = (line: string) => line.trim().replace(/^(?:[-・•*]|＋)\s*/, '')
+
+/**
+ * A version's lines for the dialog. In B, the 另外： heading and each line that is one of
+ * its additions are marked, so they can be drawn apart from what the draft already asked.
+ */
+export function layoutLines(o: Choice): { text: string; isAdded: boolean }[] {
+  const added = new Set(o.added.map(a => a.trim()))
+  return o.text.split('\n').map(line => {
+    const isAdded = o.kind === 'B' && (added.has(bare(line)) || /^另外[：:]$/.test(line.trim()))
+    return { text: isAdded && bare(line) !== line.trim() && !/^另外/.test(line.trim()) ? `＋ ${bare(line)}` : line, isAdded }
+  })
+}
+
 /** A version's button: its index into the versions shown. Escape and 維持原文 close with none. */
 type Pick = { index: number }
 const isPick = (v: unknown): v is Pick =>
@@ -385,7 +401,7 @@ export function registerRefine(on: On) {
 
         <Box flexDirection="column">
           <Text dimColor>原文</Text>
-          <Text dimColor maxLines={4}>
+          <Text dimColor maxLines={3}>
             {v.original}
           </Text>
         </Box>
@@ -393,28 +409,48 @@ export function registerRefine(on: On) {
         {v.phase === 'error' && <Text color="error">{v.error}</Text>}
 
         {v.phase === 'ready' &&
-          v.options.map((o, i) => (
-            <Box key={`option-${o.kind}`} flexDirection="column" gap={1}>
-              <Text bold>{o.kind === 'B' && o.axis ? `B・${o.label}（${o.axis}）` : `${o.kind}・${o.label}`}</Text>
-              <Text>{o.text}</Text>
-              {o.kind === 'B' && (
+          v.options.map((o, i) => {
+            const lines = layoutLines(o)
+            const isMarked = lines.some(l => l.isAdded)
+            return (
+              <Box
+                key={`option-${o.kind}`}
+                flexDirection="column"
+                gap={1}
+                borderStyle="round"
+                borderColor={o.kind === 'A' ? 'inactive' : 'warning'}
+                paddingX={1}
+              >
+                <Text bold>
+                  {o.kind === 'A' ? `A 同義・${o.label}` : `B 加深・${o.label}${o.axis ? `（${o.axis}）` : ''}`}
+                </Text>
                 <Box flexDirection="column">
-                  <Text color="warning">比原文多了：</Text>
-                  {o.added.map((a, j) => (
-                    <Text key={`added-${j}`} color="warning">{`＋ ${a}`}</Text>
+                  {lines.map((l, j) => (
+                    <Text key={`line-${j}`} color={l.isAdded ? 'warning' : undefined}>
+                      {l.text === '' ? ' ' : l.text}
+                    </Text>
                   ))}
                 </Box>
-              )}
-              <Button
-                key={`use-${o.kind}`}
-                hotkey={hotkey(o)}
-                variant={o.kind === 'A' ? 'primary' : 'secondary'}
-                onPress={choose(i)}
-              >
-                {`${hotkey(o)} 用 ${o.kind}（${o.kind === 'A' ? '同義' : '加深'}，放進輸入框）`}
-              </Button>
-            </Box>
-          ))}
+                {o.kind === 'B' && !isMarked && (
+                  // The model did not mark its additions in the text: list them here instead.
+                  <Box flexDirection="column">
+                    <Text color="warning">比原文多了：</Text>
+                    {o.added.map((a, j) => (
+                      <Text key={`added-${j}`} color="warning">{`＋ ${a}`}</Text>
+                    ))}
+                  </Box>
+                )}
+                <Button
+                  key={`use-${o.kind}`}
+                  hotkey={hotkey(o)}
+                  variant={o.kind === 'A' ? 'primary' : 'secondary'}
+                  onPress={choose(i)}
+                >
+                  {`${hotkey(o)} 用 ${o.kind}（${o.kind === 'A' ? '同義' : '加深'}，放進輸入框）`}
+                </Button>
+              </Box>
+            )
+          })}
 
         {v.phase === 'ready' && v.note !== '' && <Text dimColor>{v.note}</Text>}
 

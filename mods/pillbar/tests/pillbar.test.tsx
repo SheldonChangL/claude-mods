@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { capsuleLayout, capsuleSvg, capsuleWidth, refineCapsule, textPx } from '../hooks/capsule'
-import { hardTokens, parseOptions } from '../hooks/refine'
+import { hardTokens, layoutLines, parseOptions } from '../hooks/refine'
 import {
   cells,
   countdown,
@@ -344,8 +344,8 @@ const REFINE_PANE = {
 
 const DRAFT = '幫我把 README 的安裝步驟改短一點，其他段落不要動'
 const VERSION_A = '把 README 的安裝步驟改短，其他段落不動。'
-const VERSION_B = '幫我把 README 的安裝步驟改短一點，其他段落不要動。改完照新步驟在乾淨環境實際裝一次，確認能用。'
-const ADDED = '照新步驟在乾淨環境實際裝一次'
+const ADDED = '照新步驟在乾淨環境實際裝一次，確認能用'
+const VERSION_B = `幫我把 README 的安裝步驟改短一點，其他段落不要動。\n\n另外：\n- ${ADDED}`
 const reply = (a: { label: string; text: string }, b?: { label: string; axis: string; text: string; added: string[] }) =>
   JSON.stringify({ a, b: b ?? { label: '', axis: '', text: '', added: [] } })
 const REPLY = reply({ label: '精簡版', text: VERSION_A }, { label: '加上驗證', axis: '深度', text: VERSION_B, added: [ADDED] })
@@ -499,7 +499,7 @@ test('the Refine dialog shows both versions on every surface', async ($, on) => 
     whileOpen: async () => {
       for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
         const ui = await $.ui.mount({ plugin: 'pillbar', surface, ...REFINE_PANE })
-        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /乾淨環境實際裝一次，確認能用/ }))?.text ?? ''}`)
+        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /不要動。$/ }))?.text ?? ''}`)
         seen.push(`${surface}:${(await ui.find({ type: 'Button', text: /用 B/ }))?.text ?? ''}`)
         seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /^＋ / }))?.text ?? ''}`)
         seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /（深度）$/ }))?.text ?? ''}`)
@@ -513,11 +513,26 @@ test('the Refine dialog shows both versions on every surface', async ($, on) => 
   await allLooked
   await settle()
 
-  expect(seen).toContain(`desktop:${VERSION_B}`)
+  // B draws line by line; its additions are marked in place, not listed a second time.
+  expect(seen).toContain('desktop:幫我把 README 的安裝步驟改短一點，其他段落不要動。')
   expect(seen).toContain('terminal:2 用 B（加深，放進輸入框）')
   expect(seen).toContain('mobile:2 用 B（加深，放進輸入框）')
   expect(seen).toContain(`desktop:＋ ${ADDED}`)
-  expect(seen).toContain('desktop:B・加上驗證（深度）')
+  expect(seen).toContain('desktop:B 加深・加上驗證（深度）')
+})
+
+test('B marks its additions line by line; unmarked additions fall back to a list', () => {
+  const b = { kind: 'B' as const, label: 'x', axis: '深度', text: VERSION_B, added: [ADDED] }
+  expect(layoutLines(b)).toEqual([
+    { text: '幫我把 README 的安裝步驟改短一點，其他段落不要動。', isAdded: false },
+    { text: '', isAdded: false },
+    { text: '另外：', isAdded: true },
+    { text: `＋ ${ADDED}`, isAdded: true },
+  ])
+  // Run together in one sentence: nothing is marked, so the dialog lists the additions instead.
+  expect(layoutLines({ ...b, text: `改短安裝步驟，${ADDED}。` }).some(l => l.isAdded)).toBe(false)
+  // A is never marked, even when a line matches.
+  expect(layoutLines({ ...b, kind: 'A' }).some(l => l.isAdded)).toBe(false)
 })
 
 test('hard tokens: code, URLs, paths, file names, flags and longer numbers', () => {
