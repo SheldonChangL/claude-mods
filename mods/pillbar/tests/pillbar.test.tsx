@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { capsuleLayout, capsuleSvg, capsuleWidth, refineCapsule, textPx } from '../hooks/capsule'
+import { hardTokens, parseOptions } from '../hooks/refine'
 import {
   cells,
   countdown,
@@ -343,8 +344,11 @@ const REFINE_PANE = {
 
 const DRAFT = '幫我把 README 的安裝步驟改短一點，其他段落不要動'
 const VERSION_A = '把 README 的安裝步驟改短，其他段落不動。'
-const VERSION_B = '幫我把 README 的安裝步驟改短一點。\n- 其他段落不要動'
-const REPLY = JSON.stringify({ options: [{ label: '精簡版', text: VERSION_A }, { label: '條列版', text: VERSION_B }] })
+const VERSION_B = '幫我把 README 的安裝步驟改短一點，其他段落不要動。改完照新步驟在乾淨環境實際裝一次，確認能用。'
+const ADDED = '照新步驟在乾淨環境實際裝一次'
+const reply = (a: { label: string; text: string }, b?: { label: string; axis: string; text: string; added: string[] }) =>
+  JSON.stringify({ a, b: b ?? { label: '', axis: '', text: '', added: [] } })
+const REPLY = reply({ label: '精簡版', text: VERSION_A }, { label: '加上驗證', axis: '深度', text: VERSION_B, added: [ADDED] })
 const USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
 
 /** The engine around a press of Refine: the draft, the model's reply, and the dialog's answer. */
@@ -431,12 +435,12 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(calls.models).toEqual(['sonnet'])
     expect(calls.filled).toEqual([VERSION_B])
     expect(calls.submitted.length).toBe(0)
-    expect(calls.toasts.some(t => t.includes('B・條列版'))).toBe(true)
+    expect(calls.toasts.some(t => t.includes('B・加上驗證'))).toBe(true)
 
     // The person sends it: it goes as it is, with a line saying it was B.
     await $.prompt.submit(typed(VERSION_B))
     expect(calls.submitted).toEqual([VERSION_B])
-    expect(calls.logs).toContain('送出 B・條列版（Sonnet 改寫）')
+    expect(calls.logs).toContain('送出 B・加上驗證（Sonnet 改寫）')
   })
 }
 
@@ -479,8 +483,8 @@ test('an empty box asks for a draft first', async ($, on) => {
 
 test('when both versions are the draft itself, the dialog closes and the draft stays', async ($, on) => {
   const text = '請把 pillbar 的磁碟膠囊改成顯示剩餘空間'
-  const same = JSON.stringify({ options: [{ label: '精簡版', text }, { label: '原樣版', text: `${text}。` }] })
-  const calls = refineEngine(on, { index: 0 }, { draft: text, reply: same })
+  // A is the draft (but for a full stop) and B has nothing to add: a plain request.
+  const calls = refineEngine(on, { index: 0 }, { draft: text, reply: reply({ label: '原樣', text: `${text}。` }) })
   await start($, on, 'desktop')
   await pressRefine($, 'desktop')
   expect(calls.filled.length).toBe(0)
@@ -495,8 +499,10 @@ test('the Refine dialog shows both versions on every surface', async ($, on) => 
     whileOpen: async () => {
       for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
         const ui = await $.ui.mount({ plugin: 'pillbar', surface, ...REFINE_PANE })
-        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /- 其他段落不要動/ }))?.text ?? ''}`)
+        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /乾淨環境實際裝一次，確認能用/ }))?.text ?? ''}`)
         seen.push(`${surface}:${(await ui.find({ type: 'Button', text: /用 B/ }))?.text ?? ''}`)
+        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /^＋ / }))?.text ?? ''}`)
+        seen.push(`${surface}:${(await ui.find({ type: 'Text', text: /（深度）$/ }))?.text ?? ''}`)
         await ui.unmount()
       }
       looked()
@@ -508,6 +514,64 @@ test('the Refine dialog shows both versions on every surface', async ($, on) => 
   await settle()
 
   expect(seen).toContain(`desktop:${VERSION_B}`)
-  expect(seen).toContain('terminal:2 用 B（放進輸入框）')
-  expect(seen).toContain('mobile:2 用 B（放進輸入框）')
+  expect(seen).toContain('terminal:2 用 B（加深，放進輸入框）')
+  expect(seen).toContain('mobile:2 用 B（加深，放進輸入框）')
+  expect(seen).toContain(`desktop:＋ ${ADDED}`)
+  expect(seen).toContain('desktop:B・加上驗證（深度）')
+})
+
+test('hard tokens: code, URLs, paths, file names, flags and longer numbers', () => {
+  const draft = '把 `bun test` 跑過，再看 mods/pillbar/hooks/refine.tsx 和 README.md 的第 3 段，用 --ff-only 合進 main，見 https://example.com/a?b=1。版本 2.1.334，共 34 個測試。'
+  expect(hardTokens(draft).sort()).toEqual(
+    // Pieces of a longer token (example.com inside the URL) come along; they are kept with it.
+    ['bun test', 'mods/pillbar/hooks/refine.tsx', 'refine.tsx', 'README.md', '--ff-only', 'https://example.com/a?b=1', 'example.com/a', 'example.com', '2.1.334', '34'].sort(),
+  )
+  expect(hardTokens(DRAFT)).toEqual([])
+})
+
+test('a version that loses a file name is left out with a note; a plain operation gets no B', () => {
+  const draft = '把 mods/pillbar/README.md 的安裝段落改短'
+  const lostA = reply(
+    { label: '精簡', text: '把安裝段落改短' },
+    { label: '加上驗證', axis: '深度', text: `${draft}，改完照著裝一次確認可用`, added: ['照著裝一次確認可用'] },
+  )
+  const parsed = parseOptions(lostA, draft)
+  if (typeof parsed === 'string') throw new Error(parsed)
+  expect(parsed.options.map(o => o.kind)).toEqual(['B'])
+  expect(parsed.note).toBe('A 漏了 mods/pillbar/README.md、README.md，沒有列出。')
+
+  // push main: A may tidy it, B stays empty.
+  const plain = parseOptions(reply({ label: '推送', text: 'push main' }), 'push main 吧')
+  if (typeof plain === 'string') throw new Error(plain)
+  expect(plain.options.map(o => o.kind)).toEqual(['A'])
+
+  // A B that claims additions but lists none is not shown either.
+  const bare = parseOptions(reply({ label: 'x', text: 'y' }, { label: 'z', axis: '高度', text: 'y 而且更多', added: [] }), 'y')
+  expect(typeof bare === 'string' ? bare : bare.options.map(o => o.kind)).toEqual(['A'])
+})
+
+test('only B shown: its hotkey is still 2, and picking it fills B', async ($, on) => {
+  const draft = '把 mods/pillbar/README.md 的安裝段落改短'
+  const b = `${draft}，改完照著裝一次確認可用`
+  const seen: string[] = []
+  let looked: () => void = () => {}
+  const allLooked = new Promise<void>(r => (looked = r))
+  const calls = refineEngine(on, { index: 0 }, {
+    draft,
+    reply: reply({ label: '精簡', text: '把安裝段落改短' }, { label: '加上驗證', axis: '深度', text: b, added: ['照著裝一次確認可用'] }),
+    whileOpen: async () => {
+      const ui = await $.ui.mount({ plugin: 'pillbar', surface: 'terminal', ...REFINE_PANE })
+      seen.push(`A:${(await ui.find({ type: 'Button', text: /用 A/ }))?.text ?? ''}`)
+      seen.push(`B:${(await ui.find({ type: 'Button', text: /用 B/ }))?.text ?? ''}`)
+      seen.push(`note:${(await ui.find({ type: 'Text', text: /A 漏了/ }))?.text ?? ''}`)
+      await ui.unmount()
+      looked()
+    },
+  })
+  await start($, on, 'desktop')
+  await pressRefine($, 'desktop')
+  await allLooked
+  await settle()
+  expect(seen).toEqual(['A:', 'B:2 用 B（加深，放進輸入框）', 'note:A 漏了 mods/pillbar/README.md、README.md，沒有列出。'])
+  expect(calls.filled).toEqual([b])
 })

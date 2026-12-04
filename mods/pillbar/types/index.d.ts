@@ -34,8 +34,11 @@ export type DiskScan = {
   error: string
 }
 
-/** One rewritten version of the draft (hooks/refine.tsx). */
-export type Choice = { label: string; text: string }
+/**
+ * One rewritten version of the draft (hooks/refine.tsx). A says the same as the draft;
+ * B goes deeper along one axis, and `added` lists each thing it asks for on top.
+ */
+export type Choice = { kind: 'A' | 'B'; label: string; text: string; axis: string; added: string[] }
 
 /** The Refine dialog: the draft, and the two versions once the model answers. */
 export type RefineView = {
@@ -44,6 +47,8 @@ export type RefineView = {
   original: string
   options: Choice[]
   error: string
+  /** A version left out because it lost a file name, command or number of the draft. */
+  note: string
 }
 
 declare module 'claude-code' {
